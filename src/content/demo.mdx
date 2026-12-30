@@ -10,14 +10,13 @@ import { CuckooFilter } from '../demos/CuckooFilter'
 import { HashExplorer } from '../demos/HashExplorer'
 import { HllPrecision } from '../demos/HllPrecision'
 import { HyperLogLog } from '../demos/HyperLogLog'
-import { LiveBench } from '../demos/LiveBench'
-import { BloomFpChart, HllErrorChart, MeasureSource, MemoryBars, ResultsTable } from '../demos/Measures'
-import { hllCurve, last, maxBpe, meta, minBpe, rows } from '../data/measures'
-import { bytes, nf, pct, short } from '../lib/format'
+import { MeasureSource, ResultsTable } from '../demos/Measures'
+import { last, rows } from '../data/measures'
+import { bytes, nf } from '../lib/format'
 
 # Structures de données probabilistes
 
-Sacrifier une infime précision pour gagner des gigaoctets de mémoire : Bloom, Cuckoo, HyperLogLog et Count-Min Sketch, avec une démonstration Redis mesurée.
+Sacrifier une infime précision pour gagner des gigaoctets de mémoire : Bloom, Cuckoo, HyperLogLog et Count-Min Sketch.
 Toute la présentation (30 minutes) se fait depuis cette page.
 
 :::info[Présenter]
@@ -169,7 +168,7 @@ Transition : « Regardons les deux coûts. »
 
 Bien distinguer : un Set Redis est une table de hachage, sa recherche est en O(1) en moyenne. Son problème à lui, c'est la MÉMOIRE, qui reste en O(n) puisqu'il conserve toutes les adresses.
 
-Clic : 1,5 Go est un plancher calculé (une IPv4 écrite en texte fait au plus 15 caractères). Le coût réel d'un élément dans un Set est mesuré dans la démonstration Redis : ne pas le dévoiler ici.
+Clic : 1,5 Go est un plancher calculé (une IPv4 écrite en texte fait au plus 15 caractères). Le coût réel d'un élément dans un Set est donné en conclusion : ne pas le dévoiler ici.
 
 Transition : poser la question de la diapo suivante.
 :::
@@ -870,142 +869,7 @@ CMS.INFO montre width 2000 et depth 7 pour ε = 0,001 et δ = 0,01 : RedisBloom 
 
 TOPK.LIST garde les candidats : /a, /b en tête.
 
-Transition : « Assez de théorie. Est-ce que ça marche vraiment ? Passons au banc d'essai Redis. »
-:::
-
-# Démonstration Redis
-
-## Banc d'essai : même jeu de données, trois structures
-
-::::columns
-:::column
-```bash
-docker run -d --name redis-proba \
-  -p 6390:6379 redis/redis-stack-server
-pip install redis matplotlib
-python benchmark.py --seed 42
-python plot_results.py
-```
-
-- {rows.length} tailles : {rows.map((r) => short(r.n)).join(', ')} identifiants uniques, graine 42
-- Bloom : p = 1 %, capacité = n, {nf(meta.queries)} identifiants absents interrogés
-- `MEMORY USAGE … SAMPLES 0` : clé + valeur + allocateur, sans la fragmentation
-:::
-:::column
-<LiveBench />
-:::
-::::
-
-:::notes
-**[17:00 → 18:30 · 1 min 30]** Rendre l'expérience crédible et reproductible.
-
-« Tout ce qui suit est mesuré, pas simulé. Redis Stack inclut RedisBloom (Bloom, Cuckoo, CMS, Top-K) ; HyperLogLog est natif. Les trois structures reçoivent EXACTEMENT les mêmes identifiants. »
-
-Démo live : choisir 100 k (2 à 3 s) ou 1 M (≈ 10 s) et lancer : les barres sont en échelle linéaire, celle du HLL est presque invisible. Ces chiffres sont mesurés maintenant ; ceux des diapos suivantes viennent du banc d'essai complet (jusqu'à 5 M).
-
-Limites : SAMPLES 0 obligatoire (sinon 5 éléments échantillonnés) ; les temps incluent le réseau.
-
-Transition : « Avant de montrer les chiffres complets : un pari. »
-:::
-
-## Pari : combien d'octets par identifiant dans un SET ?
-
-<Vote id="pari" choices={{ A: '16 octets', B: '32 octets', C: '64 octets', D: '128 octets' }} answer={<p>Mesuré : de {nf(minBpe, 1)} à {nf(maxBpe, 1)} octets par élément. En-tête SDS, entrée de dictionnaire, table de hachage en puissance de 2, arrondi de l'allocateur.</p>} />
-
-<p className="small">identifiant = 21 caractères (« user: » + 16 hex)</p>
-
-:::notes
-**[18:30 → 20:30 · 2 min] Interactions n°2 et n°5 (45 s de vote).**
-
-« Un identifiant fait 21 caractères. Dans un SET Redis, combien d'octets coûte-t-il au total ? 16, 32, 64 ou 128 ? » Reporter les mains, puis « Afficher la réponse ».
-
-Pourquoi 3 fois la donnée : SDS, entrée de dictionnaire, table de hachage (en partie vide), arrondi jemalloc. « Ceux qui ont voté A : c'est le piège classique, on oublie l'overhead. »
-:::
-
-## La révélation : mémoire mesurée
-
-::::columns{ratio="2:3"}
-:::column
-**{nf(last.bpe, 1)} octets / élément**
-
-{short(last.n)} identifiants → {bytes(last.set)} (`MEMORY USAGE`)
-
-Extrapolation à 100 M : SET ≈ **{nf((last.bpe * 1e8) / 1e9, 1)} Go** contre HLL = **12 Ko**
-
-<p className="small">extrapolation linéaire, pas une mesure ; selon n, 5,6 à 6,8 Go</p>
-:::
-:::column
-<MemoryBars />
-:::
-::::
-
-:::notes
-Révélation : {nf(last.bpe, 1)} octets par élément mesurés sur {short(last.n)} identifiants. Cliquer sur les tailles dans le graphique (échelle log) : SET et Bloom croissent avec n, HLL reste plat.
-
-L'extrapolation à 100 M est linéaire : on a mesuré {nf(rows[2].bpe, 1)} o/élément à 1 M et {nf(last.bpe, 1)} à 5 M (table de hachage en puissance de 2).
-
-Comparaison honnête : le Bloom ne répond pas à la même question que le SET, et seul le SET permet de relire les identifiants. MEMORY USAGE du HLL = {nf(last.hll)} octets (clé + allocateur), STRLEN = 12 304.
-:::
-
-## La précision promise est-elle tenue ?
-
-::::columns
-:::column
-**HyperLogLog** : erreur relative mesurée ({hllCurve.length} points)
-
-<HllErrorChart />
-
-<p className="small">{short(last.n)} → estimation {nf(last.hllEst)} (erreur {nf(last.hllErr, 2)} %). Bande : ±0,81 % théorique.</p>
-:::
-:::column
-**Bloom** : faux positifs observés
-
-<BloomFpChart />
-
-<p className="small">Faux négatifs : {rows.reduce((s, r) => s + r.bfFn, 0)} sur toutes les tailles.</p>
-:::
-::::
-
-:::notes
-**[20:30 → 22:30 · 2 min]** Confronter théorie et mesures, en distinguant les deux.
-
-HLL : la courbe violette est MESURÉE, la bande ±0,81 % est THÉORIQUE. Les points ne sont pas indépendants (même HLL qui se remplit) : pas de test statistique rigoureux sans répéter avec plusieurs graines.
-
-Bloom : observé proche de 1 % ; l'écart-type attendu avec 1 M de requêtes est ≈ 0,01 point. 0 faux négatif : exactement ce que la théorie prédit.
-
-Question optionnelle : 2 M d'éléments dans un filtre prévu pour 1 M → p ≈ 16 % au lieu de 1 % (NONSCALING).
-:::
-
-## Trois structures, trois questions différentes
-
-| Critère | Redis SET | HyperLogLog | Bloom Filter |
-| --- | --- | --- | --- |
-| Objectif | stockage exact | comptage distinct | test d'appartenance |
-| Mémoire mesurée ({short(last.n)}) | **{bytes(last.set)}** | **{bytes(last.hll)}** | **{bytes(last.bf)}** |
-| Insertion mesurée | {nf(last.tSet, 1)} s | {nf(last.tHll, 1)} s | {nf(last.tBf, 1)} s |
-| Précision mesurée | exacte | erreur {nf(last.hllErr, 2)} % | FP {pct(last.bfFp)} |
-| Faux négatifs | non | sans objet | non, sous hypothèses |
-| Suppression | oui | non | non (→ Cuckoo) |
-| Relire les éléments | oui | non | non |
-
-<p className="small">Redis {meta.redis_version}, Docker local, graine {meta.seed}, {meta.date.slice(0, 10)}. Temps = pipeline par lots de 1 000, réseau local inclus.</p>
-
-:::notes
-**[22:30 → 24:00 · 1 min 30]**
-
-Les temps d'insertion sont du même ordre : le coût est dominé par le réseau. Le gain est en MÉMOIRE.
-
-La dernière ligne est souvent oubliée : SEUL le SET permet de relire les identifiants. « Envoyer un e-mail à chaque visiteur » : aucune structure probabiliste ne vous aidera.
-
-Bonus Cuckoo mesuré : {bytes(last.cf)} à {short(last.n)}, FP {pct(last.cfFp)} (empreintes de 8 bits : pas réglé à 1 % comme le Bloom).
-:::
-
-## Le détail des mesures
-
-<ResultsTable />
-
-:::notes
-Tableau de réserve, pour les questions. Toutes les lignes viennent de results.json.
+Transition : « Voyons maintenant où ces structures sont utilisées. »
 :::
 
 # Applications
@@ -1161,7 +1025,6 @@ Réserve : si vous êtes en avance, refaire la console PFMERGE.
 | Les structures de données probabilistes | compromis, Bloom Filter, k et m, simulateur | 4 min 30 |
 | Fondements mathématiques du Bloom Filter | dimensionner k et m | 1 min 15 |
 | Les autres structures | réglages, Cuckoo, HyperLogLog, Count-Min | 8 min |
-| Démonstration Redis | banc d'essai, pari, mesures | 7 min |
 | Applications | bases de données, plateformes | 3 min |
 | Décision | mini-défi, conclusion, questions | 3 min |
 
@@ -1175,17 +1038,3 @@ Si le conteneur Redis n'est pas lancé, les consoles l'indiquent ; tous les chif
 :::
 
 <ResultsTable />
-
-## Reproduire
-
-```bash
-docker run -d --name redis-proba -p 6390:6379 redis/redis-stack-server:latest
-cd demo
-pip install redis matplotlib
-python -X utf8 benchmark.py
-cd ../demo-react
-npm run data    # recopie les nouvelles mesures dans la page
-npm run dev     # http://localhost:3000
-```
-
-Pensez à arrêter le conteneur ensuite : `docker rm -f redis-proba`.
