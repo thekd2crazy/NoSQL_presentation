@@ -4,24 +4,86 @@ Toute la soutenance (30 min, les 22 diapos du PowerPoint et leurs notes) se fait
 
 Page React construite comme le projet `learning` : Vite, Tailwind CSS v4 avec le plugin typography, police Fira Sans, et un contenu écrit en **MDX**.
 
-## Lancer
+Le dépôt contient deux choses indépendantes, chacune avec son propre conteneur Redis :
 
-Redis Stack doit tourner (pour les consoles Redis et la mesure en direct) :
+| | À quoi ça sert | Conteneur |
+| --- | --- | --- |
+| [La démo interactive](#lancer-la-démo) | présenter dans le navigateur | `redis-proba`, port 6390 |
+| [Le workplan](#utiliser-le-workplan) | refaire le banc d'essai de la vidéo à la main, dans un terminal | service `redis` de `demo/compose.yaml`, aucun port exposé |
 
-```bash
-docker run -d --name redis-proba -p 6390:6379 redis/redis-stack-server
-```
+## Lancer la démo
 
-Puis :
+**Prérequis :** Docker Desktop démarré, et Node.js 22.12 ou plus récent.
 
-```bash
-npm install
-npm run dev        # http://localhost:3000
-```
+Toutes les commandes se tapent dans le dossier qui contient ce README.
 
-Le jour J, de préférence : `npm run build` puis `npm run preview` (http://localhost:3000). Les commandes Redis passent par le serveur Vite (`server/redisApi.ts`) : un simple `dist/` ouvert sans serveur n'exécute que le Python. Autre adresse Redis : variable `REDIS_URL`.
+1. Démarrer Redis Stack (pour les consoles Redis et la mesure en direct) :
 
-Python tourne avec Pyodide, copié dans `public/pyodide` à l'installation : aucune connexion Internet n'est nécessaire.
+   ```bash
+   docker run -d --name redis-proba -p 6390:6379 redis/redis-stack-server
+   ```
+
+   Les fois suivantes, le conteneur existe déjà : `docker start redis-proba` suffit.
+
+2. Installer les dépendances (la première fois seulement) :
+
+   ```bash
+   npm install
+   ```
+
+3. Lancer la page, puis ouvrir http://localhost:3000 :
+
+   ```bash
+   npm run dev
+   ```
+
+   Le jour J, de préférence : `npm run build` puis `npm run preview` (même adresse).
+
+4. Pour arrêter : `Ctrl+C` dans le terminal, puis `docker stop redis-proba`.
+
+Les commandes Redis passent par le serveur Vite (`server/redisApi.ts`) : un simple `dist/` ouvert sans serveur n'exécute que le Python. Pour utiliser un autre Redis, définir la variable `REDIS_URL` (par défaut `redis://localhost:6390`).
+
+Python tourne avec Pyodide, copié dans `public/pyodide` au lancement (`npm run dev` ou `npm run build`) : une fois les dépendances installées, aucune connexion Internet n'est nécessaire.
+
+### En cas de problème
+
+| Message | Solution |
+| --- | --- |
+| « Redis injoignable » | démarrer Docker Desktop, puis `docker start redis-proba` |
+| le nom `redis-proba` est déjà utilisé | le conteneur existe déjà : `docker start redis-proba` |
+| la page n'est pas sur le port 3000 | le port est occupé : ouvrir l'adresse affichée par Vite dans le terminal |
+
+## Utiliser le workplan
+
+[`demo/workplan.md`](demo/workplan.md) est le déroulé de la démonstration filmée : les commandes à copier, dans l'ordre, pour comparer SET, HyperLogLog et filtre de Bloom sur les mêmes identifiants. Il ne demande que Docker, ni Node.js ni la page web.
+
+1. Depuis PowerShell, démarrer Redis 8 et entrer dans le conteneur :
+
+   ```powershell
+   cd demo
+   docker compose up -d --wait
+   docker compose exec redis bash
+   ```
+
+2. **Dans le conteneur**, copier les blocs du workplan section par section :
+
+   | Section | Ce qu'on y fait |
+   | --- | --- |
+   | 0. Préparation | générer les identifiants (`ids.txt`) et les absents (`absents.txt`) |
+   | 1. SET | insérer, relever la mémoire |
+   | 2. HyperLogLog | insérer, relever la mémoire et l'erreur d'estimation |
+   | 3. Filtre de Bloom | insérer, comparer les faux positifs mesurés à la théorie |
+   | 4. Tableau final | afficher la mémoire des trois structures |
+   | 5. Essai à 5 millions | facultatif : même essai avec des clés `…5m`, puis comparaison 1 M / 5 M |
+
+3. Pour finir (section 6) : `exit`, puis `docker compose down` depuis PowerShell. Les données de l'essai sont supprimées.
+
+À savoir :
+
+- **Suivre l'ordre.** Les sections 1 à 3 utilisent le fichier créé en section 0, et l'erreur du HyperLogLog se calcule par rapport au SET.
+- **Rester dans le même terminal.** Les variables (`N`, `N5`…) disparaissent si l'on quitte le conteneur. En y revenant, refaire `cd /tmp` et `N=1000000` ; les fichiers et les clés sont conservés jusqu'à `docker compose down`.
+- **Pour recommencer**, reprendre à la section 0 : elle efface les anciennes clés. Sans cela, `BF.RESERVE` échoue car le filtre existe déjà.
+- **Les taux varient** légèrement à chaque essai, car les identifiants sont aléatoires. Le tableau de la section 4 donne des résultats de référence.
 
 ## Présenter
 
@@ -146,13 +208,3 @@ Exercices :
 Simulateurs et leurs réglages : `<BloomFilter m={32} k={3} />`, `<HyperLogLog b={6} />`, `<CountMinSketch d={4} w={12} stream="..." />`.
 
 Valeurs mesurées dans le texte : `{bytes(last.hll)}`, `{nf(last.n)}` (importées en haut du fichier).
-
-## Mettre à jour les mesures
-
-Les chiffres viennent de `../demo/results/` (banc d'essai Redis). Après avoir relancé `python benchmark.py` :
-
-```bash
-npm run data
-```
-
-La page se met à jour seule : aucune valeur mesurée n'est écrite à la main.
